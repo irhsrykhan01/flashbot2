@@ -23,6 +23,7 @@ const ui = {
   send: $("send-button"),
   stop: $("stop-button"),
   model: $("model-select"),
+  composerModel: $("composer-model-select"),
   title: $("topbar-title"),
   toast: $("toast")
 };
@@ -107,6 +108,7 @@ function render() {
   ui.title.textContent = chat ? chat.title : "New conversation";
   ui.count.textContent = state.chats.length;
   ui.model.value = state.model;
+  ui.composerModel.value = state.model;
 }
 function renderHistory() {
   const query = ui.search.value.trim().toLowerCase();
@@ -538,12 +540,16 @@ $("sidebar-close").addEventListener("click", closeSidebar);
 ui.scrim.addEventListener("click", closeSidebar);
 $("clear-history").addEventListener("click", clearHistory);
 ui.search.addEventListener("input", renderHistory);
-ui.model.addEventListener("change", () => {
-  if (!MODELS.includes(ui.model.value)) return;
-  state.model = ui.model.value;
+function changeModel(value) {
+  if (!MODELS.includes(value)) return;
+  state.model = value;
+  ui.model.value = value;
+  ui.composerModel.value = value;
   persist();
   toast("Model updated");
-});
+}
+ui.model.addEventListener("change", () => changeModel(ui.model.value));
+ui.composerModel.addEventListener("change", () => changeModel(ui.composerModel.value));
 $("suggestion-grid").addEventListener("click", event => {
   const card = event.target.closest("[data-prompt]");
   if (!card) return;
