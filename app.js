@@ -1,4 +1,4 @@
-const KEY = "flashbot_workspace_v5";
+const KEY = "flashbot_workspace_v4";
 const DEFAULT_MODEL = "openai/gpt-oss-20b";
 const MODELS = ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"];
 const state = {
