@@ -11,3 +11,24 @@
 
 /* Respect the hidden state for mutually exclusive composer actions. */
 [hidden]{display:none!important}
+
+
+/* Flashbot interaction polish */
+.topbar-title{position:absolute;left:50%;max-width:min(38vw,420px);overflow:hidden;color:#77766f;font-size:11px;font-weight:600;text-overflow:ellipsis;white-space:nowrap;transform:translateX(-50%);transition:color .2s ease}
+button,a,.model-picker,.composer,.history-item,.suggestion-card,.icon-button,.send-button,.stop-button{ -webkit-tap-highlight-color:transparent}
+button{transition:background-color .2s ease,color .2s ease,border-color .2s ease,box-shadow .2s ease,transform .2s cubic-bezier(.2,.75,.25,1),opacity .18s ease}
+button:active:not(:disabled){transform:scale(.97)}
+.send-button,.stop-button{transition:background-color .2s ease,transform .2s cubic-bezier(.2,.75,.25,1),opacity .18s ease}
+.send-button:not(:disabled):hover{background:#45453f;box-shadow:0 4px 12px rgba(25,25,25,.14)}
+.send-button:not(:disabled):active,.stop-button:active{transform:scale(.9)}
+.composer{transition:border-color .22s ease,box-shadow .22s ease,transform .22s ease}
+.composer:focus-within{transform:translateY(-1px)}
+.message-row{animation:message-in .26s cubic-bezier(.2,.75,.25,1) both}
+.message-content{animation:content-in .2s ease both}
+@keyframes content-in{from{opacity:.55}to{opacity:1}}
+.typing-dots i{animation:dot 1.15s ease-in-out infinite}
+.history-item,.suggestion-card{transition:background-color .2s ease,border-color .2s ease,transform .2s cubic-bezier(.2,.75,.25,1)}
+.model-picker:focus-within,.composer-model:focus-within{border-radius:7px}
+[hidden]{display:none!important}
+@media(max-width:760px){.topbar-title{display:none}}
+@media(prefers-reduced-motion:reduce){button,.composer,.history-item,.suggestion-card,.message-row,.message-content,.topbar-title{transition:none!important;animation:none!important}}
