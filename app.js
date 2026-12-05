@@ -501,10 +501,13 @@ function regenerate(index) {
   const previous = chat.messages[index - 1];
   if (!previous || previous.role !== "user") return;
   const prompt = previous.content;
+  const draft = ui.input.value;
   chat.messages.splice(index - 1);
   persist();
   renderMessages();
   sendMessage(prompt);
+  ui.input.value = draft;
+  resize();
 }
 function openSidebar() {
   ui.sidebar.classList.add("open");
