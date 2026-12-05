@@ -105,7 +105,7 @@ function render() {
   renderHistory();
   renderMessages();
   const chat = getChat();
-  ui.title.textContent = chat ? chat.title : "New conversation";
+  if (ui.title) ui.title.textContent = chat ? chat.title : "Flashbot";
   ui.count.textContent = state.chats.length;
   ui.model.value = state.model;
   ui.composerModel.value = state.model;
