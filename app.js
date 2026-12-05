@@ -343,8 +343,8 @@ function setStreaming(active) {
   state.streaming = active;
   ui.send.hidden = active;
   ui.stop.hidden = !active;
-  ui.input.disabled = active;
-  if (!active) resize();
+  ui.input.disabled = false;
+  resize();
 }
 function stop() {
   state.controller?.abort();
@@ -352,7 +352,7 @@ function stop() {
 function resize() {
   ui.input.style.height = "auto";
   ui.input.style.height = Math.min(ui.input.scrollHeight, 180) + "px";
-  ui.send.disabled = !ui.input.value.trim() || state.streaming;
+  ui.send.disabled = !ui.input.value.trim();
 }
 function processSSEEvent(event, onDelta) {
   const data = event.split(/\r?\n/)
