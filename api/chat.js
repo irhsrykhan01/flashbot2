@@ -78,7 +78,14 @@ function takeIpSlot(req) {
     for (const [storedKey, stored] of ipUsage) {
       if (now - stored.dayStartedAt >= DAILY_WINDOW_MS) ipUsage.delete(storedKey);
     }
-    if (ipUsage.size > 5000) ipUsage.clear();
+    if (ipUsage.size > 5000) {
+      const oldestKeys = ipUsage.keys();
+      for (let index = 0; index < 1000; index++) {
+        const next = oldestKeys.next();
+        if (next.done) break;
+        ipUsage.delete(next.value);
+      }
+    }
   }
 
   let released = false;
