@@ -374,7 +374,7 @@ function stop() {
 function resize() {
   ui.input.style.height = "auto";
   ui.input.style.height = Math.min(ui.input.scrollHeight, 180) + "px";
-  ui.send.disabled = !ui.input.value.trim();
+  ui.send.disabled = !ui.input.value.trim() && !state.pendingFiles.length;
 }
 function processSSEEvent(event, onDelta) {
   const data = event.split(/\r?\n/)
@@ -602,6 +602,11 @@ async function addFiles(fileList) {
     }
   }
   renderAttachments();
+  if (state.pendingFiles.some(file => file.type.startsWith("image/"))) {
+    changeModel("qwen/qwen3.8-27b");
+    toast("Model Qwen Vision dipilih untuk membaca gambar.");
+  }
+  resize();
 }
 
 function regenerate(index) {
