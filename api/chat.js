@@ -22,6 +22,77 @@ const MAX_EXTRACTED_CHARS = 60000;
 const TEXT_EXTENSIONS = new Set(["txt", "md", "csv", "json", "log"]);
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
+const crypto = require("crypto");
+
+// Per-instance abuse controls. A shared Redis limiter is needed for
+// globally consistent quotas across Vercel serverless instances.
+const RATE_WINDOW_MS = 60 * 1000;
+const RATE_WINDOW_MAX = 12;
+const DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const DAILY_MAX = 120;
+const CONCURRENT_MAX = 2;
+const MAX_TOTAL_MESSAGE_CHARS = 50000;
+const ipUsage = new Map();
+
+function getClientIp(req) {
+  const realIp = req.headers["x-real-ip"];
+  const forwarded = req.headers["x-forwarded-for"];
+  const candidates = [
+    ...(typeof realIp === "string" ? [realIp] : []),
+    ...(typeof forwarded === "string" ? forwarded.split(",").reverse() : [])
+  ];
+  for (const candidate of candidates) {
+    const ip = String(candidate).trim();
+    if (ip && ip.length <= 64 && /^[0-9a-fA-F:.]+$/.test(ip)) return ip;
+  }
+  return "unknown";
+}
+
+function takeIpSlot(req) {
+  const now = Date.now();
+  const key = crypto.createHash("sha256").update(getClientIp(req)).digest("hex");
+  let record = ipUsage.get(key);
+  if (!record || now - record.dayStartedAt >= DAILY_WINDOW_MS) {
+    record = { minuteStartedAt: now, minuteCount: 0, dayStartedAt: now, dayCount: 0, active: 0 };
+  } else if (now - record.minuteStartedAt >= RATE_WINDOW_MS) {
+    record.minuteStartedAt = now;
+    record.minuteCount = 0;
+  }
+
+  if (record.minuteCount >= RATE_WINDOW_MAX) {
+    return { allowed: false, retryAfter: Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - record.minuteStartedAt)) / 1000)), reason: "minute" };
+  }
+  if (record.dayCount >= DAILY_MAX) {
+    return { allowed: false, retryAfter: Math.max(1, Math.ceil((DAILY_WINDOW_MS - (now - record.dayStartedAt)) / 1000)), reason: "day" };
+  }
+  if (record.active >= CONCURRENT_MAX) {
+    return { allowed: false, retryAfter: 15, reason: "concurrency" };
+  }
+
+  record.minuteCount++;
+  record.dayCount++;
+  record.active++;
+  ipUsage.set(key, record);
+
+  if (ipUsage.size > 5000) {
+    for (const [storedKey, stored] of ipUsage) {
+      if (now - stored.dayStartedAt >= DAILY_WINDOW_MS) ipUsage.delete(storedKey);
+    }
+    if (ipUsage.size > 5000) ipUsage.clear();
+  }
+
+  let released = false;
+  return {
+    allowed: true,
+    release() {
+      if (released) return;
+      released = true;
+      const current = ipUsage.get(key);
+      if (current) current.active = Math.max(0, current.active - 1);
+    }
+  };
+}
+
 function extension(name) {
   return String(name || "").split(".").pop().toLowerCase();
 }
@@ -71,6 +142,19 @@ module.exports = async function handler(req, res) {
   if (!apiKey) {
     return res.status(500).json({ error: "GROQ_API_KEY belum dikonfigurasi di Vercel." });
   }
+  const rate = takeIpSlot(req);
+  if (!rate.allowed) {
+    res.setHeader("Retry-After", String(rate.retryAfter));
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(429).json({
+      error: rate.reason === "day"
+        ? "Batas penggunaan harian dari jaringan ini sudah tercapai. Coba lagi setelah batas direset."
+        : rate.reason === "concurrency"
+          ? "Terlalu banyak permintaan berjalan bersamaan dari jaringan ini. Tunggu sebentar."
+          : "Terlalu banyak permintaan dari jaringan ini. Tunggu sebentar sebelum mencoba lagi."
+    });
+  }
+  const releaseRateSlot = rate.release;
   try {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const incoming = Array.isArray(body.messages) ? body.messages : [];
@@ -103,6 +187,12 @@ module.exports = async function handler(req, res) {
       const text = file.text.slice(0, remaining);
       extractedChars += text.length;
       fileContext.push("FILE: " + file.name + "\n---\n" + text + "\n---");
+    }
+
+    const totalMessageChars = incoming.reduce((sum, item) =>
+      sum + (item && typeof item.content === "string" ? item.content.length : 0), 0);
+    if (totalMessageChars > MAX_TOTAL_MESSAGE_CHARS) {
+      return res.status(413).json({ error: "Total teks percakapan terlalu panjang untuk satu permintaan." });
     }
 
     const messages = [];
@@ -194,5 +284,7 @@ module.exports = async function handler(req, res) {
     if (res.headersSent) { if (!res.writableEnded) res.end(); return; }
     const status = /maksimal|belum didukung|tidak memiliki teks|kosong|tidak valid|Format/i.test(error?.message || "") ? 400 : 500;
     return res.status(status).json({ error: error?.message || "Terjadi kesalahan pada server." });
+  } finally {
+    releaseRateSlot();
   }
 };
