@@ -5,14 +5,23 @@ A lightweight AI chat workspace built with vanilla HTML, CSS, and JavaScript, de
 ## Project structure
 - `index.html` — semantic application shell
 - `styles.css` — responsive design system and layout
-- `app.js` — chat state, history, streaming UI, and interactions
-- `api/chat.js` — server-side Groq chat proxy
+- `app.js` — chat state, history, streaming UI, and file attachments
+- `api/chat.js` — server-side Groq chat proxy, document extraction, and image vision
 - `vercel.json` — Vercel function configuration
+
+## File attachments
+Flashbot accepts up to 3 files per message, with a combined upload limit of 2.5 MB:
+- PDF (text-based PDFs; scanned PDFs are not OCR-processed)
+- DOCX
+- TXT, MD, CSV, JSON, LOG
+- JPG, PNG, WEBP
+
+PDF and DOCX text is extracted on the server. Images are sent to Groq's Qwen 3.8 27B vision model. Image attachments automatically select the vision model for that request. Attachments are processed in the request and are not stored as uploaded files by Flashbot.
 
 ## Setup
 1. Import this repository into Vercel.
 2. Add `GROQ_API_KEY` in Project Settings → Environment Variables.
-3. Redeploy the project.
+3. Redeploy the project after changing dependencies or environment variables.
 
 The API key is read only on the server. Never add it to frontend files or commit it to GitHub.
 
