@@ -1,10 +1,12 @@
 const KEY = "flashbot_workspace_v4";
 const DEFAULT_MODEL = "openai/gpt-oss-20b";
 const MODELS = ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"];
+const MODES = ["auto", "web_search", "thinking", "ultra", "study", "research", "coding"];
 const state = {
   chats: [],
   activeChatId: null,
   model: DEFAULT_MODEL,
+  mode: "auto",
   controller: null,
   streaming: false,
   toastTimer: null,
@@ -25,6 +27,7 @@ const ui = {
   stop: $("stop-button"),
   model: $("model-select"),
   composerModel: $("composer-model-select"),
+  mode: $("mode-select"),
   title: $("topbar-title"),
   toast: $("toast"),
   attach: $("attach-button"),
@@ -49,6 +52,7 @@ function loadState() {
         }));
       state.activeChatId = saved.activeChatId || null;
       state.model = MODELS.includes(saved.model) ? saved.model : DEFAULT_MODEL;
+      state.mode = MODES.includes(saved.mode) ? saved.mode : "auto";
     }
   } catch {
     state.chats = [];
@@ -67,7 +71,8 @@ function persist() {
         }))
       })),
       activeChatId: state.activeChatId,
-      model: state.model
+      model: state.model,
+      mode: state.mode
     }));
   } catch {
     toast("Penyimpanan perangkat penuh. Hapus beberapa percakapan lama.", true);
@@ -120,6 +125,7 @@ function render() {
   ui.count.textContent = state.chats.length;
   ui.model.value = state.model;
   ui.composerModel.value = state.model;
+  ui.mode.value = state.mode;
 }
 function renderHistory() {
   const query = ui.search.value.trim().toLowerCase();
@@ -439,6 +445,7 @@ async function sendMessage(prefill) {
       headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
       body: JSON.stringify({
         model: state.model,
+        mode: state.mode,
         messages: chat.messages
           .filter(message => !message.pending && message.content)
           .slice(-32)
@@ -575,6 +582,11 @@ function readFile(file) {
 async function addFiles(fileList) {
   const selected = Array.from(fileList || []);
   if (!selected.length) return;
+  const includesImage = selected.some(file => file.type.startsWith("image/") || /\.(jpe?g|png|webp)$/i.test(file.name));
+  if (includesImage && ["web_search", "research"].includes(state.mode)) {
+    toast("Mode Web Search/Research belum mendukung lampiran gambar. Ganti mode terlebih dahulu.", true);
+    return;
+  }
   if (state.pendingFiles.length + selected.length > MAX_ATTACHMENTS) {
     toast("Maksimal 3 file per pesan.", true);
     return;
@@ -666,8 +678,25 @@ function changeModel(value) {
   persist();
   toast("Model updated");
 }
+function changeMode(value) {
+  if (!MODES.includes(value)) return;
+  state.mode = value;
+  ui.mode.value = value;
+  persist();
+  const labels = {
+    auto: "Auto mode aktif",
+    web_search: "Web Search aktif · gunakan GPT-OSS 20B/120B",
+    thinking: "Thinking aktif",
+    ultra: "Thinking Ultra aktif · level tertinggi model",
+    study: "Study Mode aktif",
+    research: "Research aktif · gunakan GPT-OSS 20B/120B",
+    coding: "Coding Mode aktif"
+  };
+  toast(labels[value] || "Mode updated");
+}
 ui.model.addEventListener("change", () => changeModel(ui.model.value));
 ui.composerModel.addEventListener("change", () => changeModel(ui.composerModel.value));
+ui.mode.addEventListener("change", () => changeMode(ui.mode.value));
 $("suggestion-grid").addEventListener("click", event => {
   const card = event.target.closest("[data-prompt]");
   if (!card) return;
