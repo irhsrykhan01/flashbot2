@@ -404,6 +404,17 @@ async function sendMessage(prefill) {
   if (state.streaming) return;
   const prompt = (typeof prefill === "string" ? prefill : ui.input.value).trim();
   if (!prompt && !state.pendingFiles.length) return;
+  if (["web_search", "research"].includes(state.mode) &&
+      !["openai/gpt-oss-20b", "openai/gpt-oss-120b"].includes(state.model)) {
+    toast((state.mode === "research" ? "Research Mode" : "Web Search") +
+      " membutuhkan GPT-OSS 20B atau GPT-OSS 120B. Ganti model terlebih dahulu.", true);
+    return;
+  }
+  if (["web_search", "research"].includes(state.mode) &&
+      state.pendingFiles.some(file => file.type.startsWith("image/") || /\\.(jpe?g|png|webp)$/i.test(file.name))) {
+    toast("Lampiran gambar belum kompatibel dengan Web Search/Research. Ganti mode terlebih dahulu.", true);
+    return;
+  }
   const attachedFiles = state.pendingFiles.slice();
   const attachmentMeta = attachedFiles.map(file => ({ name: file.name, type: file.type, size: file.size }));
   const messageText = prompt || "Tolong analisis file yang aku lampirkan.";
