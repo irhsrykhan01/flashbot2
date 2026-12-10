@@ -32,3 +32,15 @@ button:active:not(:disabled){transform:scale(.97)}
 [hidden]{display:none!important}
 @media(max-width:760px){.topbar-title{display:none}}
 @media(prefers-reduced-motion:reduce){button,.composer,.history-item,.suggestion-card,.message-row,.message-content,.topbar-title{transition:none!important;animation:none!important}}
+
+
+/* File attachments */
+.attachment-list{display:flex;flex-wrap:wrap;gap:8px;padding:10px 14px 0}
+.attachment-list[hidden]{display:none}
+.attachment-chip,.message-file{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:7px 10px;border:1px solid var(--border,#e5e5e5);border-radius:10px;background:var(--surface-soft,#f4f4f2);color:var(--text,#252525);font-size:12px}
+.attachment-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.attachment-chip button{border:0;background:transparent;color:inherit;font-size:18px;line-height:1;cursor:pointer;padding:0 2px}
+.attach-button:not(:disabled){cursor:pointer}
+.attach-button:not(:disabled):hover{background:var(--surface-soft,#f0f0ee)}
+.message-attachments{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.message-file{font-size:11px;overflow-wrap:anywhere}
