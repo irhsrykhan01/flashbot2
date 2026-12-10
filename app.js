@@ -7,7 +7,8 @@ const state = {
   model: DEFAULT_MODEL,
   controller: null,
   streaming: false,
-  toastTimer: null
+  toastTimer: null,
+  pendingFiles: []
 };
 const $ = id => document.getElementById(id);
 const ui = {
@@ -25,7 +26,10 @@ const ui = {
   model: $("model-select"),
   composerModel: $("composer-model-select"),
   title: $("topbar-title"),
-  toast: $("toast")
+  toast: $("toast"),
+  attach: $("attach-button"),
+  fileInput: $("file-input"),
+  attachments: $("attachment-list")
 };
 
 function loadState() {
@@ -41,6 +45,7 @@ function loadState() {
           messages: chat.messages
             .filter(message => message && ["user", "assistant"].includes(message.role) && typeof message.content === "string")
             .slice(-100)
+            .map(message => ({ ...message, attachments: Array.isArray(message.attachments) ? message.attachments.map(file => ({ name: file.name, type: file.type, size: file.size })) : [] }))
         }));
       state.activeChatId = saved.activeChatId || null;
       state.model = MODELS.includes(saved.model) ? saved.model : DEFAULT_MODEL;
@@ -54,7 +59,13 @@ function loadState() {
 function persist() {
   try {
     localStorage.setItem(KEY, JSON.stringify({
-      chats: state.chats.slice(0, 60),
+      chats: state.chats.slice(0, 60).map(chat => ({
+        ...chat,
+        messages: chat.messages.map(message => ({
+          ...message,
+          attachments: Array.isArray(message.attachments) ? message.attachments.map(file => ({ name: file.name, type: file.type, size: file.size })) : []
+        }))
+      })),
       activeChatId: state.activeChatId,
       model: state.model
     }));
@@ -185,6 +196,17 @@ function createRow(message, index) {
   content.className = "message-content";
   content.innerHTML = markdown(message.content || "");
   body.append(author, content);
+  if (message.role === "user" && Array.isArray(message.attachments) && message.attachments.length) {
+    const files = document.createElement("div");
+    files.className = "message-attachments";
+    message.attachments.forEach(file => {
+      const chip = document.createElement("span");
+      chip.className = "message-file";
+      chip.textContent = "▧ " + file.name;
+      files.append(chip);
+    });
+    body.append(files);
+  }
   if (message.role === "assistant" && !message.pending) {
     enhanceCodeBlocks(content);
     body.append(actions(message.content, index));
@@ -375,7 +397,10 @@ function processSSEEvent(event, onDelta) {
 async function sendMessage(prefill) {
   if (state.streaming) return;
   const prompt = (typeof prefill === "string" ? prefill : ui.input.value).trim();
-  if (!prompt) return;
+  if (!prompt && !state.pendingFiles.length) return;
+  const attachedFiles = state.pendingFiles.slice();
+  const attachmentMeta = attachedFiles.map(file => ({ name: file.name, type: file.type, size: file.size }));
+  const messageText = prompt || "Tolong analisis file yang aku lampirkan.";
   if (!getChat()) {
     const chat = {
       id: makeId(),
@@ -387,10 +412,12 @@ async function sendMessage(prefill) {
     state.activeChatId = chat.id;
   }
   const chat = getChat();
-  chat.messages.push({ role: "user", content: prompt, createdAt: Date.now() });
+  chat.messages.push({ role: "user", content: messageText, attachments: attachmentMeta, createdAt: Date.now() });
   if (chat.messages.length === 1) {
-    chat.title = Array.from(prompt.replace(/\s+/g, " ")).slice(0, 44).join("") || "New conversation";
+    chat.title = Array.from(messageText.replace(/\s+/g, " ")).slice(0, 44).join("") || "New conversation";
   }
+  state.pendingFiles = [];
+  renderAttachments();
   ui.input.value = "";
   resize();
   persist();
@@ -415,7 +442,12 @@ async function sendMessage(prefill) {
         messages: chat.messages
           .filter(message => !message.pending && message.content)
           .slice(-32)
-          .map(message => ({ role: message.role, content: message.content }))
+          .map(message => ({ role: message.role, content: message.content })),
+        files: attachedFiles.map(file => ({
+          name: file.name,
+          type: file.type,
+          data: file.data
+        }))
       }),
       signal: controller.signal
     });
@@ -496,6 +528,82 @@ async function sendMessage(prefill) {
     persist();
   }
 }
+
+const MAX_ATTACHMENTS = 3;
+const MAX_TOTAL_FILE_SIZE = 2.5 * 1024 * 1024;
+const ACCEPTED_EXTENSIONS = new Set(["pdf","docx","txt","md","csv","json","log","jpg","jpeg","png","webp"]);
+function formatBytes(bytes) {
+  return bytes < 1024 * 1024 ? Math.max(1, Math.round(bytes / 1024)) + " KB" : (bytes / (1024 * 1024)).toFixed(1) + " MB";
+}
+function renderAttachments() {
+  if (!ui.attachments) return;
+  ui.attachments.replaceChildren();
+  state.pendingFiles.forEach((file, index) => {
+    const chip = document.createElement("div");
+    chip.className = "attachment-chip";
+    const label = document.createElement("span");
+    label.textContent = file.name + " · " + formatBytes(file.size);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", "Hapus " + file.name);
+    remove.addEventListener("click", () => {
+      state.pendingFiles.splice(index, 1);
+      renderAttachments();
+    });
+    chip.append(label, remove);
+    ui.attachments.append(chip);
+  });
+  ui.attachments.hidden = state.pendingFiles.length === 0;
+}
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      resolve({
+        name: file.name,
+        type: file.type || "",
+        size: file.size,
+        data: result.slice(result.indexOf(",") + 1)
+      });
+    };
+    reader.onerror = () => reject(new Error("Gagal membaca " + file.name));
+    reader.readAsDataURL(file);
+  });
+}
+async function addFiles(fileList) {
+  const selected = Array.from(fileList || []);
+  if (!selected.length) return;
+  if (state.pendingFiles.length + selected.length > MAX_ATTACHMENTS) {
+    toast("Maksimal 3 file per pesan.", true);
+    return;
+  }
+  const existingSize = state.pendingFiles.reduce((sum, file) => sum + file.size, 0);
+  const selectedSize = selected.reduce((sum, file) => sum + file.size, 0);
+  if (existingSize + selectedSize > MAX_TOTAL_FILE_SIZE) {
+    toast("Total ukuran file maksimal 2,5 MB.", true);
+    return;
+  }
+  for (const file of selected) {
+    const ext = file.name.split(".").pop().toLowerCase();
+    if (!ACCEPTED_EXTENSIONS.has(ext)) {
+      toast("Format " + ext + " belum didukung.", true);
+      continue;
+    }
+    if (state.pendingFiles.some(item => item.name === file.name && item.size === file.size)) {
+      toast("File tersebut sudah ditambahkan.");
+      continue;
+    }
+    try {
+      state.pendingFiles.push(await readFile(file));
+    } catch (error) {
+      toast(error.message, true);
+    }
+  }
+  renderAttachments();
+}
+
 function regenerate(index) {
   if (state.streaming) return;
   const chat = getChat();
@@ -522,6 +630,11 @@ function closeSidebar() {
   $("mobile-menu").setAttribute("aria-expanded", "false");
 }
 
+ui.attach.addEventListener("click", () => ui.fileInput.click());
+ui.fileInput.addEventListener("change", async () => {
+  await addFiles(ui.fileInput.files);
+  ui.fileInput.value = "";
+});
 ui.form.addEventListener("submit", event => {
   event.preventDefault();
   sendMessage();
