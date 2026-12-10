@@ -30,3 +30,14 @@ The model selector offers Groq chat model IDs configured in `api/chat.js`. The d
 
 ## Local preview
 Serve the repository root with any static HTTP server. The chat endpoint requires a Vercel-compatible serverless runtime and a configured `GROQ_API_KEY`.
+
+## AI modes
+- Auto — standard chat behavior.
+- Web Search — Groq Browser Search; requires GPT-OSS 20B or GPT-OSS 120B.
+- Thinking — medium reasoning effort on supported configured models.
+- Thinking Ultra — highest configured reasoning effort supported by the selected model (high; Qwen's high setting selects its native xhigh mode).
+- Study — tutor-style instructions; available across the configured chat models.
+- Research — multi-source web research with Browser Search; requires GPT-OSS 20B or GPT-OSS 120B.
+- Coding — software-engineering focused instructions; available across the configured chat models.
+
+The API validates Web Search and Research model compatibility server-side. These modes are rejected with a model-switch message when an incompatible model is selected. Image attachments use Qwen 3.8 27B Vision and therefore cannot be combined with Web Search or Research in the same request. Study and Coding are instruction modes; they do not add a separate code-execution runtime.
