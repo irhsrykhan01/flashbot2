@@ -44,3 +44,9 @@ button:active:not(:disabled){transform:scale(.97)}
 .attach-button:not(:disabled):hover{background:var(--surface-soft,#f0f0ee)}
 .message-attachments{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .message-file{font-size:11px;overflow-wrap:anywhere}
+
+/* AI modes */
+.mode-picker{display:flex;align-items:center;gap:4px;padding:0 7px;color:#77766f;border-left:1px solid var(--line);font-size:10px}
+.mode-picker select{max-width:105px;padding:4px 0;color:#4b4b45;background:transparent;border:0;outline:0;font-size:10px;cursor:pointer}
+.mode-picker option{color:#222;background:#fff}
+@media(max-width:760px){.mode-picker{gap:3px;padding:0 5px}.mode-picker select{max-width:88px;font-size:9px}.composer-model select{max-width:88px;font-size:9px}.composer-bottom{gap:7px}}
