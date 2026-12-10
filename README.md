@@ -25,6 +25,19 @@ PDF and DOCX text is extracted on the server. Images are sent to Groq's Qwen 3.8
 
 The API key is read only on the server. Never add it to frontend files or commit it to GitHub.
 
+## API abuse protection
+
+The chat endpoint applies best-effort per-IP limits before calling Groq:
+- 12 requests per minute per IP.
+- 120 requests per rolling 24-hour window per IP.
+- At most 2 concurrent requests per IP.
+- 50,000 combined message characters per request.
+- Existing attachment limits remain 3 files and 2.5 MB total; completion output is capped at 4,096 tokens.
+
+When a limit is reached, the endpoint returns HTTP 429 and a `Retry-After` header. IP addresses are hashed before being used as in-memory limiter keys.
+
+**Deployment limitation:** Vercel serverless instances do not share in-memory state. These limits are therefore best-effort per warm instance and can reset on cold starts or be split across instances. They are not a durable global daily quota and are not sufficient as the only protection for a public launch. Before opening Flashbot to a large public audience, connect a shared Redis/Upstash rate-limit store and enforce the same limits atomically across instances. IP-based quotas can also affect multiple people sharing one public IP.
+
 ## Models
 The model selector offers Groq chat model IDs configured in `api/chat.js`. The default is `openai/gpt-oss-20b`.
 
