@@ -23,23 +23,43 @@ const TEXT_EXTENSIONS = new Set(["txt", "md", "csv", "json", "log"]);
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 const crypto = require("crypto");
+const { Redis } = require("@upstash/redis");
+const { Ratelimit } = require("@upstash/ratelimit");
 
-// Per-instance abuse controls. A shared Redis limiter is needed for
-// globally consistent quotas across Vercel serverless instances.
-const RATE_WINDOW_MS = 60 * 1000;
+// Shared, atomic limits across all Vercel instances when Upstash is configured.
+// The local map is retained only for the per-instance in-flight request guard
+// and as a clearly documented fallback until Redis credentials are configured.
 const RATE_WINDOW_MAX = 12;
-const DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const DAILY_MAX = 120;
 const CONCURRENT_MAX = 2;
 const MAX_TOTAL_MESSAGE_CHARS = 50000;
 const ipUsage = new Map();
+
+let sharedLimiters = null;
+if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
+  const redis = Redis.fromEnv();
+  sharedLimiters = {
+    minute: new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(RATE_WINDOW_MAX, "1 m"),
+      prefix: "flashbot:ratelimit:minute",
+      analytics: false
+    }),
+    daily: new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(DAILY_MAX, "24 h"),
+      prefix: "flashbot:ratelimit:daily",
+      analytics: false
+    })
+  };
+}
 
 function getClientIp(req) {
   const realIp = req.headers["x-real-ip"];
   const forwarded = req.headers["x-forwarded-for"];
   const candidates = [
     ...(typeof realIp === "string" ? [realIp] : []),
-    ...(typeof forwarded === "string" ? forwarded.split(",").reverse() : [])
+    ...(typeof forwarded === "string" ? forwarded.split(",") : [])
   ];
   for (const candidate of candidates) {
     const ip = String(candidate).trim();
@@ -48,43 +68,65 @@ function getClientIp(req) {
   return "unknown";
 }
 
-function takeIpSlot(req) {
+async function takeIpSlot(req) {
   const now = Date.now();
-  const key = crypto.createHash("sha256").update(getClientIp(req)).digest("hex");
-  let record = ipUsage.get(key);
-  if (!record || now - record.dayStartedAt >= DAILY_WINDOW_MS) {
-    record = { minuteStartedAt: now, minuteCount: 0, dayStartedAt: now, dayCount: 0, active: 0 };
-  } else if (now - record.minuteStartedAt >= RATE_WINDOW_MS) {
-    record.minuteStartedAt = now;
-    record.minuteCount = 0;
+  const key = crypto.createHash("sha256")
+    .update((process.env.RATE_LIMIT_HASH_SALT || "flashbot-ip-v1") + ":" + getClientIp(req))
+    .digest("hex");
+
+  // Shared minute and daily quotas are enforced atomically by Upstash.
+  // Fail closed on Redis errors: never silently bypass a configured global limiter.
+  if (sharedLimiters) {
+    let minute;
+    try {
+      minute = await sharedLimiters.minute.limit(key);
+      if (!minute.success) {
+        return { allowed: false, retryAfter: Math.max(1, Math.ceil((minute.reset - now) / 1000)), reason: "minute" };
+      }
+      const daily = await sharedLimiters.daily.limit(key);
+      if (!daily.success) {
+        return { allowed: false, retryAfter: Math.max(1, Math.ceil((daily.reset - now) / 1000)), reason: "day" };
+      }
+    } catch (error) {
+      console.error("Shared rate limiter unavailable:", error?.message || error);
+      return { allowed: false, retryAfter: 30, reason: "unavailable" };
+    }
+  } else {
+    // Temporary fallback only; not globally consistent across Vercel instances.
+    const RATE_WINDOW_MS = 60 * 1000;
+    const DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
+    let record = ipUsage.get(key);
+    if (!record || now - record.dayStartedAt >= DAILY_WINDOW_MS) {
+      record = { minuteStartedAt: now, minuteCount: 0, dayStartedAt: now, dayCount: 0, active: 0 };
+    } else if (now - record.minuteStartedAt >= RATE_WINDOW_MS) {
+      record.minuteStartedAt = now;
+      record.minuteCount = 0;
+    }
+    if (record.minuteCount >= RATE_WINDOW_MAX) {
+      return { allowed: false, retryAfter: Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - record.minuteStartedAt)) / 1000)), reason: "minute" };
+    }
+    if (record.dayCount >= DAILY_MAX) {
+      return { allowed: false, retryAfter: Math.max(1, Math.ceil((DAILY_WINDOW_MS - (now - record.dayStartedAt)) / 1000)), reason: "day" };
+    }
+    record.minuteCount++;
+    record.dayCount++;
+    ipUsage.set(key, record);
   }
 
-  if (record.minuteCount >= RATE_WINDOW_MAX) {
-    return { allowed: false, retryAfter: Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - record.minuteStartedAt)) / 1000)), reason: "minute" };
-  }
-  if (record.dayCount >= DAILY_MAX) {
-    return { allowed: false, retryAfter: Math.max(1, Math.ceil((DAILY_WINDOW_MS - (now - record.dayStartedAt)) / 1000)), reason: "day" };
+  // Concurrency is an additional best-effort guard per warm instance.
+  let record = ipUsage.get(key);
+  if (!record) {
+    record = { active: 0, dayStartedAt: now, minuteStartedAt: now, minuteCount: 0, dayCount: 0 };
+    ipUsage.set(key, record);
   }
   if (record.active >= CONCURRENT_MAX) {
     return { allowed: false, retryAfter: 15, reason: "concurrency" };
   }
-
-  record.minuteCount++;
-  record.dayCount++;
   record.active++;
-  ipUsage.set(key, record);
 
   if (ipUsage.size > 5000) {
     for (const [storedKey, stored] of ipUsage) {
-      if (now - stored.dayStartedAt >= DAILY_WINDOW_MS) ipUsage.delete(storedKey);
-    }
-    if (ipUsage.size > 5000) {
-      const oldestKeys = ipUsage.keys();
-      for (let index = 0; index < 1000; index++) {
-        const next = oldestKeys.next();
-        if (next.done) break;
-        ipUsage.delete(next.value);
-      }
+      if (now - stored.dayStartedAt >= 24 * 60 * 60 * 1000 && stored.active === 0) ipUsage.delete(storedKey);
     }
   }
 
@@ -149,14 +191,16 @@ module.exports = async function handler(req, res) {
   if (!apiKey) {
     return res.status(500).json({ error: "GROQ_API_KEY belum dikonfigurasi di Vercel." });
   }
-  const rate = takeIpSlot(req);
+  const rate = await takeIpSlot(req);
   if (!rate.allowed) {
     res.setHeader("Retry-After", String(rate.retryAfter));
     res.setHeader("Cache-Control", "no-store");
     return res.status(429).json({
-      error: rate.reason === "day"
-        ? "Batas penggunaan harian dari jaringan ini sudah tercapai. Coba lagi setelah batas direset."
-        : rate.reason === "concurrency"
+      error: rate.reason === "unavailable"
+        ? "Sistem perlindungan penggunaan sedang tidak tersedia. Coba lagi sebentar."
+        : rate.reason === "day"
+          ? "Batas penggunaan harian dari jaringan ini sudah tercapai. Coba lagi setelah batas direset."
+          : rate.reason === "concurrency"
           ? "Terlalu banyak permintaan berjalan bersamaan dari jaringan ini. Tunggu sebentar."
           : "Terlalu banyak permintaan dari jaringan ini. Tunggu sebentar sebelum mencoba lagi."
     });
